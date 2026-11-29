@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>CODE QUAL v3.0 – Multi-Agent Code Review &amp; Security Analyzer</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#ffffff;--bg2:#f8fafc;--bg3:#f1f5f9;--border:#e2e8f0;
+  --text:#0f172a;--muted:#64748b;--blue:#2563eb;--green:#16a34a;
+  --yellow:#d97706;--red:#dc2626;--purple:#7c3aed;--cyan:#0284c7;
+}
+body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--bg2);color:var(--text);min-height:100vh;display:flex;flex-direction:column}
+
+/* NAV */
+nav{background:var(--bg);border-bottom:1px solid var(--border);padding:0 24px;display:flex;align-items:center;position:sticky;top:0;z-index:100;box-shadow:0 1px 3px rgba(15,23,42,.04)}
+.nav-logo{font-size:1.1rem;font-weight:800;background:linear-gradient(135deg,var(--blue),var(--purple));-webkit-background-clip:text;-webkit-text-fill-color:transparent;padding:14px 20px 14px 0;white-space:nowrap}
+.nav-tabs{display:flex;flex:1}
+.nav-tab{padding:14px 18px;font-size:.85rem;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;transition:all .2s;user-select:none;white-space:nowrap}
+.nav-tab:hover{color:var(--text)}
+.nav-tab.active{color:var(--blue);border-bottom-color:var(--blue);font-weight:600}
+.nav-right{margin-left:auto;padding-left:16px;display:flex;gap:8px;align-items:center}
+.badge-pill{background:var(--bg3);border:1px solid var(--border);padding:4px 10px;border-radius:12px;font-size:.75rem;color:var(--muted)}
+
+/* PAGES */
+.page{display:none;padding:24px;max-width:1240px;margin:0 auto;width:100%;flex:1}
+.page.active{display:block}
+
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:8px;font-size:.85rem;font-weight:600;cursor:pointer;border:none;transition:opacity .2s}
+.btn:hover{opacity:.88}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn-primary{background:linear-gradient(135deg,#16a34a,#15803d);color:#fff}
+.btn-blue{background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff}
+.btn-ghost{background:var(--bg);border:1px solid var(--border);color:var(--text)}
+.btn-ghost:hover{background:var(--bg3);border-color:var(--blue)}
+.btn-danger{background:#fef2f2;border:1px solid #fecaca;color:var(--red)}
+.btn-sm{padding:5px 12px;font-size:.78rem}
+
+select{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 12px;font-size:.87rem;outline:none;cursor:pointer}
+select:focus{border-color:var(--blue)}
+
+/* TOOLBAR & EDITOR WITH LINE NUMBERS + INLINE HIGHLIGHTS */
+.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.editor-wrap{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:0 1px 3px rgba(15,23,42,.04)}
+.editor-titlebar{background:var(--bg2);padding:8px 14px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border)}
+.dot{width:10px;height:10px;border-radius:50%}
+.r{background:#ff5f57}.y{background:#febc2e}.g{background:#28c840}
+
+.editor-container{position:relative;display:flex;height:320px;overflow:hidden;background:var(--bg)}
+.gutter{width:54px;background:var(--bg2);border-right:1px solid var(--border);padding:12px 0;overflow:hidden;user-select:none;font-family:'Cascadia Code','Fira Code',monospace;font-size:.83rem;line-height:22px;text-align:right;color:var(--muted);flex-shrink:0}
+.gutter-line{padding:0 8px 0 4px;height:22px;display:flex;align-items:center;justify-content:flex-end;gap:4px}
+.gutter-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.gd-critical{background:var(--red)}.gd-warning{background:var(--yellow)}.gd-info{background:var(--blue)}
+
+.editor-area{position:relative;flex:1;overflow:hidden}
+.highlight-layer{position:absolute;inset:0;padding:12px 16px;pointer-events:none;overflow:hidden;font-family:'Cascadia Code','Fira Code',monospace;font-size:.83rem;line-height:22px;white-space:pre}
+.hl-line{height:22px;border-radius:3px;margin:0 -8px;padding:0 8px}
+.hl-critical{background:rgba(220,38,38,.10);border-left:3px solid var(--red)}
+.hl-warning{background:rgba(217,119,6,.10);border-left:3px solid var(--yellow)}
+.hl-info{background:rgba(37,99,235,.08);border-left:3px solid var(--blue)}
+.hl-active{outline:1px solid var(--cyan);background:rgba(2,132,199,.15) !important}
+
+#code{position:relative;z-index:2;width:100%;height:100%;background:transparent;color:var(--text);caret-color:var(--blue);border:none;padding:12px 16px;font-family:'Cascadia Code','Fira Code',monospace;font-size:.83rem;line-height:22px;resize:none;outline:none;tab-size:4;white-space:pre;overflow:auto}
+
+.upload-row{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+#file-input{display:none}
+.spinner{display:none;width:16px;height:16px;border:2px solid var(--border);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite;flex-shrink:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+.sample-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.sample-chip{background:var(--bg);border:1px solid var(--border);padding:4px 12px;border-radius:16px;font-size:.75rem;color:var(--muted);cursor:pointer;transition:all .2s}
+.sample-chip:hover{border-color:var(--blue);color:var(--blue);background:#eff6ff}
+
+/* BANNERS & COMPARISON */
+.alert{padding:12px 16px;border-radius:8px;font-size:.84rem;margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.alert-error{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c}
+.alert-warn{background:#fffbeb;border:1px solid #fde68a;color:#b45309}
+.alert-success{background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d}
+.alert-info{background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8}
+
+.compare-banner{background:linear-gradient(135deg,#f0fdf4,#ffffff);border:1px solid #86efac;border-radius:12px;padding:16px 20px;margin-top:18px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+.compare-nums{display:flex;align-items:center;gap:14px;font-size:1.2rem;font-weight:800}
+
+/* RESULTS */
+#results{margin-top:24px;display:none}
+.score-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px;margin-bottom:20px}
+.scard{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:16px;text-align:center;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+.scard-label{font-size:.72rem;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
+.scard-num{font-size:2rem;font-weight:800}
+.scard-sub{font-size:.72rem;color:var(--muted);margin-top:4px}
+.final-card{background:linear-gradient(135deg,#ffffff,#f8fafc);border:2px solid var(--border);border-radius:14px;padding:20px;text-align:center;box-shadow:0 2px 6px rgba(15,23,42,.04)}
+.score-high{color:var(--green)}.score-mid{color:var(--yellow)}.score-low{color:var(--red)}
+.sc-critical{color:var(--red)}.sc-warning{color:var(--yellow)}.sc-info{color:var(--blue)}
+
+/* AGENT CARDS */
+.agent-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:20px}
+.agent-card{background:var(--bg);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+.agent-head{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;background:var(--bg2)}
+.agent-name{font-size:.87rem;font-weight:700;display:flex;align-items:center;gap:6px}
+.status-pill{font-size:.68rem;padding:2px 8px;border-radius:10px;font-weight:700;text-transform:uppercase}
+.st-completed{background:#dcfce7;color:#15803d;border:1px solid #86efac}
+.st-fallback{background:#fef3c7;color:#b45309;border:1px solid #fcd34d}
+.st-failed{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5}
+.agent-score-val{font-size:1.1rem;font-weight:800}
+.agent-body{padding:12px 16px;max-height:240px;overflow-y:auto}
+.mini-issue{padding:8px;background:var(--bg2);border-radius:6px;border-left:3px solid;margin-bottom:6px;cursor:pointer;transition:background .15s}
+.mini-issue:hover{background:var(--bg3)}
+.sev-critical{border-color:var(--red)}.sev-warning{border-color:var(--yellow)}.sev-info{border-color:var(--blue)}
+.mini-sev{font-size:.72rem;font-weight:700;margin-bottom:2px}
+.mini-msg{font-size:.79rem}
+.no-issues{color:var(--green);font-size:.82rem}
+
+/* TABLE */
+.issues-wrap{background:var(--bg);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+.issues-toolbar{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--bg2)}
+table{width:100%;border-collapse:collapse}
+th{text-align:left;padding:10px 14px;font-size:.72rem;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--border);background:var(--bg2)}
+td{padding:9px 14px;font-size:.8rem;border-bottom:1px solid var(--bg3);vertical-align:top}
+tr.finding-row{cursor:pointer}
+tr.finding-row:hover td{background:var(--bg2)}
+.badge{display:inline-block;padding:3px 10px;border-radius:12px;font-size:.7rem;font-weight:700;text-transform:uppercase}
+.badge-critical{background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5}
+.badge-warning{background:#fef3c7;color:#b45309;border:1px solid #fcd34d}
+.badge-info{background:#dbeafe;color:#1d4ed8;border:1px solid #93c5fd}
+.sug{color:var(--muted);margin-top:4px;font-size:.74rem}
+.rep-code{margin-top:4px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:5px;padding:4px 8px;font-family:monospace;font-size:.73rem;color:#15803d;overflow-x:auto}
+.export-bar{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)}
+
+/* SIDE-BY-SIDE DIFF VIEW */
+.diff-section{margin-top:22px;background:var(--bg);border:1px solid var(--border);border-radius:12px;overflow:hidden;display:none}
+.diff-header{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:var(--bg2)}
+.diff-grid{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--border)}
+.diff-pane{overflow-x:auto;font-family:'Cascadia Code','Fira Code',monospace;font-size:.78rem;line-height:1.55;max-height:360px;overflow-y:auto;background:var(--bg)}
+.diff-pane:first-child{border-right:1px solid var(--border)}
+.diff-pane-title{padding:6px 12px;background:var(--bg2);font-size:.72rem;color:var(--muted);border-bottom:1px solid var(--border);font-weight:700;position:sticky;top:0}
+.diff-line{display:flex;padding:1px 10px;white-space:pre}
+.diff-ln{min-width:34px;color:var(--muted);user-select:none;padding-right:8px;text-align:right}
+.diff-removed{background:#fee2e2;color:#991b1b}
+.diff-added{background:#dcfce7;color:#166534}
+
+/* FILTER */
+.chip{background:var(--bg);border:1px solid var(--border);padding:4px 12px;border-radius:14px;font-size:.75rem;color:var(--muted);cursor:pointer;transition:all .2s;user-select:none}
+.chip.active,.chip:hover{color:var(--blue);border-color:var(--blue)}
+.chip.active{background:#eff6ff;font-weight:600}
+
+/* DASHBOARD / HISTORY / SETTINGS */
+.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:28px}
+.stat-card{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:20px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+.stat-num{font-size:2.2rem;font-weight:800;line-height:1}
+.stat-label{font-size:.78rem;color:var(--muted);margin-top:6px}
+.chart-wrap{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:14px}
+.chart-title{font-size:.85rem;font-weight:700;margin-bottom:14px;color:var(--muted)}
+.bar-row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.bar-label{font-size:.78rem;color:var(--muted);min-width:90px;text-align:right}
+.bar-track{flex:1;background:var(--bg3);border-radius:4px;height:10px;overflow:hidden}
+.bar-fill{height:100%;border-radius:4px;transition:width .6s ease}
+.hist-grid{display:flex;flex-direction:column;gap:10px}
+.hist-item{background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:14px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.hist-score{font-size:1.5rem;font-weight:800;min-width:50px;text-align:center}
+.hist-info{flex:1}
+.hist-meta{font-size:.77rem;color:var(--muted);margin-top:3px}
+.hist-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.tag{background:var(--bg3);border:1px solid var(--border);padding:2px 8px;border-radius:10px;font-size:.72rem;color:var(--muted)}
+.tag-critical{border-color:#fca5a5;color:var(--red);background:#fef2f2}
+.empty-state{text-align:center;padding:60px 20px;color:var(--muted)}
+.settings-title{font-size:.85rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:14px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.settings-section{margin-bottom:28px}
+.setting-row{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}
+.setting-label{font-size:.87rem}
+.setting-desc{font-size:.77rem;color:var(--muted);margin-top:2px}
+.toggle-btn{padding:5px 14px;border-radius:12px;font-size:.77rem;font-weight:600;cursor:pointer;border:1px solid var(--border);background:var(--bg3);color:var(--muted)}
+.toggle-btn.on{background:var(--green);border-color:var(--green);color:#fff}
+
+/* PRINT / PDF FORMATTING */
+@media print {
+  body{background:#fff !important;color:#111 !important}
+  nav,.toolbar,.upload-row,.sample-row,.export-bar,.chip,.diff-section button{display:none !important}
+  .page{display:block !important;padding:0 !important;max-width:100% !important}
+  #page-dashboard,#page-history,#page-settings{display:none !important}
+  .editor-wrap{display:none !important}
+  .scard,.final-card,.agent-card,.issues-wrap,.diff-section{background:#fff !important;border:1px solid #ccc !important;color:#111 !important;break-inside:avoid}
+  .agent-body{max-height:none !important;overflow:visible !important}
+  th{background:#f3f4f6 !important;color:#111 !important;border-bottom:1px solid #ccc !important}
+  td{color:#111 !important;border-bottom:1px solid #e5e7eb !important}
+  .score-high{color:#15803d !important}.score-mid{color:#a16207 !important}.score-low{color:#b91c1c !important}
+  .badge-critical{background:#fee2e2 !important;color:#991b1b !important;border-color:#991b1b !important}
+  .badge-warning{background:#fef3c7 !important;color:#92400e !important;border-color:#92400e !important}
+  .badge-info{background:#dbeafe !important;color:#1e40af !important;border-color:#1e40af !important}
+}
+@media (max-width:768px){
+  .diff-grid{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-logo">&#x26A1; CODE QUAL <span style="font-size:.7rem;opacity:.75">v3.0</span></div>
+  <div class="nav-tabs">
+    <div class="nav-tab active" data-page="analyzer" onclick="showPage('analyzer',this)">&#x1F52C; Analyzer</div>
+    <div class="nav-tab" data-page="dashboard" onclick="showPage('dashboard',this)">&#x1F4CA; Dashboard</div>
+    <div class="nav-tab" data-page="history" onclick="showPage('history',this)">&#x1F4CB; History</div>
+    <div class="nav-tab" data-page="settings" onclick="showPage('settings',this)">&#x2699;&#xFE0F; Settings</div>
+  </div>
+  <div class="nav-right">
+    <span class="badge-pill" id="nav-count">0 analyses</span>
+  </div>
+</nav>
+
+<!-- ==================== ANALYZER PAGE ==================== -->
+<div id="page-analyzer" class="page active">
+  <div class="toolbar">
+    <select id="lang">
+      <option value="auto">&#x1F916; Auto-Detect</option>
+      <option value="python">&#x1F40D; Python</option>
+      <option value="java">&#x2615; Java</option>
+    </select>
+    <button class="btn btn-primary" id="analyze-btn" onclick="runAnalysis()">&#x25B6; Analyze Code</button>
+    <button class="btn btn-blue" id="fix-btn" onclick="autoFixAndCompare()" style="display:none">&#x1F527; Auto-Fix &amp; Reanalyze</button>
+    <button class="btn btn-ghost" onclick="clearEditor()">&#x2715; Clear</button>
+    <div class="spinner" id="spinner"></div>
+    <span id="detected-badge" class="badge-pill" style="display:none"></span>
+    <span id="elapsed" style="font-size:.78rem;color:var(--muted)"></span>
+  </div>
+
+  <!-- Code Editor with Synchronized Line Numbers & Error Highlights -->
+  <div class="editor-wrap">
+    <div class="editor-titlebar">
+      <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+      <span style="font-size:.75rem;color:var(--muted);margin-left:6px;flex:1">Code Terminal &mdash; click any finding below to jump to line</span>
+      <span style="font-size:.72rem;color:var(--muted)" id="line-count">1 line</span>
+    </div>
+    <div class="editor-container">
+      <div class="gutter" id="gutter"></div>
+      <div class="editor-area">
+        <div class="highlight-layer" id="highlight-layer"></div>
+        <textarea id="code" spellcheck="false"
+          oninput="onCodeInput()"
+          onscroll="syncScroll()"
+          placeholder="# Paste your Python or Java code here..."></textarea>
+      </div>
+    </div>
+  </div>
+
+  <div class="upload-row">
+    <input type="file" id="file-input" accept=".py,.java,.txt" onchange="loadFile(event)"/>
+    <button class="btn btn-ghost btn-sm" onclick="document.getElementById('file-input').click()">&#x1F4C1; Upload .py / .java</button>
+    <span id="file-name" style="font-size:.78rem;color:var(--muted)"></span>
+    <button class="btn btn-ghost btn-sm" onclick="toggleSamples()">&#x1F4CC; Load Sample</button>
+  </div>
+  <div class="sample-row" id="sample-row" style="display:none">
+    <span class="sample-chip" onclick="loadSample('py_good')">Python &ndash; Clean</span>
+    <span class="sample-chip" onclick="loadSample('py_syntax')">Python &ndash; Syntax Errors</span>
+    <span class="sample-chip" onclick="loadSample('py_quality')">Python &ndash; Quality Issues</span>
+    <span class="sample-chip" onclick="loadSample('py_security')">Python &ndash; Security</span>
+    <span class="sample-chip" onclick="loadSample('java_good')">Java &ndash; Clean</span>
+    <span class="sample-chip" onclick="loadSample('java_security')">Java &ndash; Security &amp; Syntax</span>
+  </div>
+
+  <div id="alert-box"></div>
+  <div id="status-banners"></div>
+  <div id="compare-banner-wrap"></div>
+
+  <!-- RESULTS -->
+  <div id="results">
+    <div class="score-row" style="margin-top:20px">
+      <div class="final-card">
+        <div class="scard-label">Final Score</div>
+        <div class="scard-num" id="res-score">--</div>
+        <div class="scard-sub" id="res-grade">--</div>
+        <div class="scard-sub" id="res-elapsed" style="margin-top:4px"></div>
+      </div>
+      <div class="scard"><div class="scard-label">&#x1F534; Critical</div><div class="scard-num sc-critical" id="cnt-crit">0</div><div class="scard-sub">issues</div></div>
+      <div class="scard"><div class="scard-label">&#x1F7E1; Warnings</div><div class="scard-num sc-warning" id="cnt-warn">0</div><div class="scard-sub">issues</div></div>
+      <div class="scard"><div class="scard-label">&#x1F535; Info</div><div class="scard-num sc-info" id="cnt-info">0</div><div class="scard-sub">issues</div></div>
+      <div class="scard"><div class="scard-label">&#x1F4CF; Lines</div><div class="scard-num" id="cnt-lines" style="color:var(--cyan)">0</div><div class="scard-sub">of code</div></div>
+    </div>
+
+    <div class="agent-row" id="agent-row"></div>
+
+    <div class="issues-wrap">
+      <div class="issues-toolbar">
+        <span style="font-size:.88rem;font-weight:700">&#x1F4CB; All Findings</span>
+        <span id="issue-count" style="font-size:.78rem;color:var(--muted)"></span>
+        <span class="chip active" onclick="filterIssues('all',this)">All</span>
+        <span class="chip" onclick="filterIssues('critical',this)">&#x1F534; Critical</span>
+        <span class="chip" onclick="filterIssues('warning',this)">&#x1F7E1; Warning</span>
+        <span class="chip" onclick="filterIssues('info',this)">&#x1F535; Info</span>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Sev</th><th>Line</th><th>Agent</th><th>Finding, Suggestion &amp; Replacement</th></tr></thead>
+          <tbody id="issues-body"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Side-by-Side Diff View -->
+    <div class="diff-section" id="diff-section">
+      <div class="diff-header">
+        <span style="font-size:.9rem;font-weight:700">&#x1F527; Code Correction &amp; Side-by-Side Diff <span id="diff-count" style="color:var(--muted);font-weight:400;font-size:.8rem"></span></span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-ghost btn-sm" onclick="copyCorrectedCode()">&#x1F4CB; Copy Corrected</button>
+          <button class="btn btn-ghost btn-sm" onclick="exportCorrectedCode()">&#x2B07; Export Corrected</button>
+          <button class="btn btn-primary btn-sm" onclick="applyAndReanalyze()">&#x26A1; Apply &amp; Reanalyze</button>
+        </div>
+      </div>
+      <div class="diff-grid">
+        <div class="diff-pane" id="diff-orig"></div>
+        <div class="diff-pane" id="diff-fixed"></div>
+      </div>
+    </div>
+
+    <div class="export-bar">
+      <button class="btn btn-ghost btn-sm" onclick="exportJSON()">&#x2B07; Export JSON</button>
+      <button class="btn btn-ghost btn-sm" onclick="copyMarkdown()">&#x1F4C4; Copy Markdown</button>
+      <button class="btn btn-ghost btn-sm" onclick="window.print()">&#x1F5A8; Print / PDF Report</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== DASHBOARD PAGE ==================== -->
+<div id="page-dashboard" class="page">
+  <h2 style="font-size:1.1rem;font-weight:700;margin-bottom:20px">&#x1F4CA; Dashboard Overview</h2>
+  <div class="stat-grid">
+    <div class="stat-card"><div class="stat-num" id="d-total">--</div><div class="stat-label">Total Analyses</div></div>
+    <div class="stat-card"><div class="stat-num score-mid" id="d-avg">--</div><div class="stat-label">Average Score</div></div>
+    <div class="stat-card"><div class="stat-num score-high" id="d-best">--</div><div class="stat-label">Best Score</div></div>
+    <div class="stat-card"><div class="stat-num score-low" id="d-worst">--</div><div class="stat-label">Worst Score</div></div>
+    <div class="stat-card"><div class="stat-num" id="d-crit" style="color:var(--red)">--</div><div class="stat-label">Total Critical Issues</div></div>
+    <div class="stat-card"><div class="stat-num" id="d-py" style="color:var(--blue)">--</div><div class="stat-label">Python Analyses</div></div>
+    <div class="stat-card"><div class="stat-num" id="d-java" style="color:var(--yellow)">--</div><div class="stat-label">Java Analyses</div></div>
+    <div class="stat-card"><div class="stat-num" id="d-iss" style="color:var(--muted)">--</div><div class="stat-label">Total Issues Found</div></div>
+  </div>
+  <div class="chart-wrap"><div class="chart-title">Score History (last 20)</div><div id="score-bars"></div></div>
+  <div class="chart-wrap"><div class="chart-title">Issues by Severity</div><div id="issue-bars"></div></div>
+</div>
+
+<!-- ==================== HISTORY PAGE ==================== -->
+<div id="page-history" class="page">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;flex-wrap:wrap;gap:10px">
+    <h2 style="font-size:1.1rem;font-weight:700">&#x1F4CB; Analysis History</h2>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost btn-sm" onclick="exportHistoryJSON()">&#x2B07; Export All</button>
+      <button class="btn btn-danger btn-sm" onclick="clearHistory()">&#x1F5D1; Clear All</button>
+    </div>
+  </div>
+  <div id="history-list"></div>
+</div>
+
+<!-- ==================== SETTINGS PAGE ==================== -->
+<div id="page-settings" class="page">
+  <h2 style="font-size:1.1rem;font-weight:700;margin-bottom:24px">&#x2699;&#xFE0F; Settings &amp; Integrations</h2>
+  <div class="settings-section">
+    <div class="settings-title">Analysis Options</div>
+    <div class="setting-row">
+      <div><div class="setting-label">Auto-detect language from file extension</div><div class="setting-desc">Switch selector automatically on upload</div></div>
+      <button class="toggle-btn on" id="toggle-autodetect" onclick="toggleSetting('autodetect',this)">ON</button>
+    </div>
+    <div class="setting-row">
+      <div><div class="setting-label">Save analyses to history</div><div class="setting-desc">Store last 50 analyses locally</div></div>
+      <button class="toggle-btn on" id="toggle-savehistory" onclick="toggleSetting('saveHistory',this)">ON</button>
+    </div>
+  </div>
+  <div class="settings-section">
+    <div class="settings-title">Integrated Analysis Engines</div>
+    <div id="tools-status" style="background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:16px;font-size:.84rem;line-height:1.9">Loading...</div>
+  </div>
+</div>
+
+<script>
+let lastResult = null;
+let allIssues = [];
+let lineSeverityMap = {};
+let activeJumpLine = null;
+let beforeScore = null;
+const settings = JSON.parse(localStorage.getItem('cq_settings') || '{"autodetect":true,"saveHistory":true}');
+
+function esc(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function showPage(id, el) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('page-' + id).classList.add('active');
+  el.classList.add('active');
+  if (id === 'dashboard') loadDashboard();
+  if (id === 'history') loadHistory();
+  if (id === 'settings') loadSettingsTools();
+}
+
+function onCodeInput() {
+  renderEditorOverlays();
+}
+
+function syncScroll() {
+  const ta = document.getElementById('code');
+  document.getElementById('gutter').scrollTop = ta.scrollTop;
+  document.getElementById('highlight-layer').scrollTop = ta.scrollTop;
+  document.getElementById('highlight-layer').scrollLeft = ta.scrollLeft;
+}
+
+function renderEditorOverlays() {
+  const val = document.getElementById('code').value;
+  const lines = val.split('\n');
+  document.getElementById('line-count').textContent = lines.length + (lines.length === 1 ? ' line' : ' lines');
+
+  const gutter = document.getElementById('gutter');
+  const hl = document.getElementById('highlight-layer');
+  let gHtml = '';
+  let hHtml = '';
+  for (let i = 1; i <= lines.length; i++) {
+    const sev = lineSeverityMap[i];
+    const dot = sev ? '<span class="gutter-dot gd-' + sev + '"></span>' : '';
+    gHtml += '<div class="gutter-line">' + dot + '<span>' + i + '</span></div>';
+    const cls = (sev ? ' hl-' + sev : '') + (activeJumpLine === i ? ' hl-active' : '');
+    hHtml += '<div class="hl-line' + cls + '"> </div>';
+  }
+  gutter.innerHTML = gHtml;
+  hl.innerHTML = hHtml;
+}
+
+function jumpToLine(ln) {
+  if (!ln || ln <= 0) return;
+  activeJumpLine = ln;
+  renderEditorOverlays();
+  const ta = document.getElementById('code');
+  const targetTop = Math.max(0, (ln - 4) * 22);
+  ta.scrollTop = targetTop;
+  syncScroll();
+  ta.focus();
+  document.querySelector('.editor-wrap').scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+function clearEditor() {
+  document.getElementById('code').value = '';
+  document.getElementById('file-name').textContent = '';
+  document.getElementById('results').style.display = 'none';
+  document.getElementById('alert-box').innerHTML = '';
+  document.getElementById('status-banners').innerHTML = '';
+  document.getElementById('compare-banner-wrap').innerHTML = '';
+  document.getElementById('detected-badge').style.display = 'none';
+  document.getElementById('fix-btn').style.display = 'none';
+  document.getElementById('elapsed').textContent = '';
+  lineSeverityMap = {};
+  activeJumpLine = null;
+  beforeScore = null;
+  lastResult = null;
+  renderEditorOverlays();
+}
+
+function loadFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById('file-name').textContent = '\uD83D\uDCC4 ' + file.name;
+  if (settings.autodetect) {
+    if (file.name.endsWith('.java')) document.getElementById('lang').value = 'java';
+    else if (file.name.endsWith('.py')) document.getElementById('lang').value = 'python';
+  }
+  const reader = new FileReader();
+  reader.onload = ev => {
+    document.getElementById('code').value = ev.target.result;
+    lineSeverityMap = {};
+    renderEditorOverlays();
+  };
+  reader.readAsText(file);
+}
+
+function toggleSamples() {
+  const r = document.getElementById('sample-row');
+  r.style.display = r.style.display === 'none' ? 'flex' : 'none';
+}
+
+const SAMPLES = {
+  py_good: {
+    lang: 'python',
+    code: [
+      '"""Clean math utility module."""',
+      'from typing import Union',
+      '',
+      'Number = Union[int, float]',
+      '',
+      '',
+      'def add_numbers(first: Number, second: Number) -> Number:',
+      '    """Return the sum of two numbers."""',
+      '    return first + second',
+    ].join('\n')
+  },
+  py_syntax: {
+    lang: 'python',
+    code: [
+      'def greet(name)',
+      '    print "Hello " + name',
+      '    if len(name) > 0',
+      '        return ("Hi " + name',
+    ].join('\n')
+  },
+  py_quality: {
+    lang: 'python',
+    code: [
+      'import os',
+      'import json',
+      '',
+      'def fetch_data(userId):',
+      '    unused_temp = 123',
+      '    f = open("data.txt")',
+      '    raw = f.read()',
+      '    if True:',
+      '        val = 10 / 0',
+      '    return raw',
+      '    print("unreachable")',
+    ].join('\n')
+  },
+  py_security: {
+    lang: 'python',
+    code: [
+      'import pickle, hashlib, subprocess',
+      '',
+      'API_KEY = "sk-live-secret-9988776655"',
+      '',
+      'def run_user_query(cursor, user_id):',
+      '    query = f"SELECT * FROM users WHERE id = {user_id}"',
+      '    cursor.execute(query)',
+      '    subprocess.run("echo " + user_id, shell=True)',
+      '    data = eval("1 + 1")',
+      '    pw_hash = hashlib.md5(user_id.encode()).hexdigest()',
+      '    return pickle.loads(b"")',
+    ].join('\n')
+  },
+  java_good: {
+    lang: 'java',
+    code: [
+      'package com.example;',
+      '',
+      'import java.util.logging.Logger;',
+      '',
+      'public class SafeService {',
+      '    private static final Logger logger = Logger.getLogger(SafeService.class.getName());',
+      '',
+      '    public int add(int a, int b) {',
+      '        logger.info("Adding values");',
+      '        return a + b;',
+      '    }',
+      '}',
+    ].join('\n')
+  },
+  java_security: {
+    lang: 'java',
+    code: [
+      'import java.sql.*;',
+      'import java.security.MessageDigest;',
+      '',
+      'public class UnsafeService {',
+      '    private static final String API_KEY = "hardcoded-secret-key-123";',
+      '',
+      '    public ResultSet findUser(Connection conn, String id) throws SQLException {',
+      '        int unusedCount = 5;',
+      '        Statement st = conn.createStatement();',
+      '        return st.executeQuery("SELECT * FROM users WHERE id = " + id)',
+      '    }',
+      '}',
+    ].join('\n')
+  }
+};
+
+function loadSample(key) {
+  const s = SAMPLES[key];
+  document.getElementById('code').value = s.code;
+  document.getElementById('lang').value = s.lang;
+  document.getElementById('file-name').textContent = '';
+  document.getElementById('sample-row').style.display = 'none';
+  lineSeverityMap = {};
+  activeJumpLine = null;
+  beforeScore = null;
+  document.getElementById('compare-banner-wrap').innerHTML = '';
+  renderEditorOverlays();
+}
+
+async function runAnalysis(isReanalysis = false) {
+  const code = document.getElementById('code').value;
+  const lang = document.getElementById('lang').value;
+  const alertBox = document.getElementById('alert-box');
+  alertBox.innerHTML = '';
+
+  if (!code.trim()) {
+    alertBox.innerHTML = '<div class="alert alert-error">&#x26A0;&#xFE0F; Please paste or upload code first.</div>';
+    return;
+  }
+
+  const btn = document.getElementById('analyze-btn');
+  const spin = document.getElementById('spinner');
+  btn.disabled = true; spin.style.display = 'inline-block';
+
+  const fname = (document.getElementById('file-name').textContent || '').replace('\uD83D\uDCC4 ', '') || null;
+  if (!isReanalysis) {
+    beforeScore = null;
+    document.getElementById('compare-banner-wrap').innerHTML = '';
+  }
+
+  try {
+    const res = await fetch('/analyze', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({code, language: lang, filename: fname, save_history: settings.saveHistory !== false})
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Server error');
+    lastResult = data;
+    renderResults(data);
+    updateNavCount();
+  } catch (err) {
+    alertBox.innerHTML = '<div class="alert alert-error">&#x274C; ' + esc(err.message) + '</div>';
+  } finally {
+    btn.disabled = false; spin.style.display = 'none';
+  }
+}
+
+function scoreClass(s) { return s >= 80 ? 'score-high' : s >= 50 ? 'score-mid' : 'score-low'; }
+function sevColor(s) { return {'critical':'var(--red)','warning':'var(--yellow)','info':'var(--blue)'}[s] || 'var(--muted)'; }
+
+function renderResults(data) {
+  document.getElementById('results').style.display = 'block';
+
+  const dbadge = document.getElementById('detected-badge');
+  dbadge.style.display = 'inline-block';
+  dbadge.textContent = 'Lang: ' + data.language.toUpperCase() + ' (' + Math.round(data.language_confidence * 100) + '%)';
+
+  document.getElementById('elapsed').textContent = '\u2713 ' + data.elapsed_ms + 'ms';
+  document.getElementById('fix-btn').style.display = (data.autofix && data.autofix.fixes_applied > 0) ? 'inline-flex' : 'none';
+
+  // Status & security cap banners
+  const banners = document.getElementById('status-banners');
+  let bHtml = '';
+  if (data.analysis_status === 'incomplete') {
+    bHtml += '<div class="alert alert-error">&#x26A0;&#xFE0F; Incomplete Analysis: Agent(s) failed: ' + esc(data.failed_agents.join(', ')) + '</div>';
+  } else if (data.analysis_status === 'partial') {
+    bHtml += '<div class="alert alert-warn">&#x26A0;&#xFE0F; Partial/Fallback Analysis: AST parsing failed due to syntax errors; Quality Agent ran in regex fallback mode.</div>';
+  }
+  if (data.score_capped_reason) {
+    bHtml += '<div class="alert alert-warn">&#x1F6E1;&#xFE0F; ' + esc(data.score_capped_reason) + '</div>';
+  }
+  banners.innerHTML = bHtml;
+
+  // Before/After comparison banner
+  if (beforeScore !== null) {
+    const delta = (data.final_score - beforeScore).toFixed(1);
+    const sign = delta > 0 ? '+' : '';
+    const col = delta >= 0 ? 'var(--green)' : 'var(--red)';
+    document.getElementById('compare-banner-wrap').innerHTML =
+      '<div class="compare-banner">' +
+      '<div><strong>&#x1F4C8; Before &amp; After Auto-Fix Comparison</strong><div style="font-size:.78rem;color:var(--muted)">Score updated after applying safe code corrections</div></div>' +
+      '<div class="compare-nums"><span class="' + scoreClass(beforeScore) + '">' + beforeScore + '</span> <span>&#x2192;</span> <span class="' + scoreClass(data.final_score) + '">' + data.final_score + '</span> <span style="font-size:.9rem;color:' + col + '">(' + sign + delta + ')</span></div>' +
+      '</div>';
+  }
+
+  // Scores
+  const fsel = document.getElementById('res-score');
+  fsel.textContent = data.final_score;
+  fsel.className = 'scard-num ' + scoreClass(data.final_score);
+  document.getElementById('res-grade').textContent = data.grade;
+  document.getElementById('res-elapsed').textContent = data.elapsed_ms + 'ms \u00B7 ' + data.code_lines + ' lines';
+  document.getElementById('cnt-crit').textContent = data.stats.critical;
+  document.getElementById('cnt-warn').textContent = data.stats.warning;
+  document.getElementById('cnt-info').textContent = data.stats.info;
+  document.getElementById('cnt-lines').textContent = data.code_lines;
+
+  // Map highest severity per line for inline editor highlights
+  lineSeverityMap = {};
+  const rank = {critical: 3, warning: 2, info: 1};
+  for (const iss of data.all_issues) {
+    if (iss.line > 0) {
+      const prev = lineSeverityMap[iss.line];
+      if (!prev || rank[iss.severity] > rank[prev]) {
+        lineSeverityMap[iss.line] = iss.severity;
+      }
+    }
+  }
+  renderEditorOverlays();
+
+  // Agent cards with status indicators
+  const agRow = document.getElementById('agent-row');
+  agRow.innerHTML = '';
+  for (const ag of data.agents) {
+    const col = scoreClass(ag.score);
+    const stCls = 'st-' + (ag.status || 'completed');
+    const topIssues = ag.issues.slice(0, 4);
+    const div = document.createElement('div');
+    div.className = 'agent-card';
+    let issHtml = ag.issues.length === 0
+      ? '<div class="no-issues">&#x2705; No issues found</div>'
+      : topIssues.map(iss =>
+          '<div class="mini-issue sev-' + iss.severity + '" onclick="jumpToLine(' + iss.line + ')">' +
+          '<div class="mini-sev" style="color:' + sevColor(iss.severity) + '">' + iss.severity.toUpperCase() + ' \u00B7 L' + iss.line + '</div>' +
+          '<div class="mini-msg">' + esc(iss.message) + '</div>' +
+          '</div>'
+        ).join('');
+    div.innerHTML =
+      '<div class="agent-head">' +
+        '<span class="agent-name">' + ag.icon + ' ' + esc(ag.agent) + ' <span class="status-pill ' + stCls + '">' + esc(ag.status) + '</span></span>' +
+        '<span class="agent-score-val ' + col + '">' + ag.score + '/100</span>' +
+      '</div>' +
+      '<div class="agent-body"><div style="font-size:.76rem;color:var(--muted);margin-bottom:8px">' + esc(ag.summary) + ' (' + ag.elapsed_ms + 'ms)</div>' + issHtml + '</div>';
+    agRow.appendChild(div);
+  }
+
+  allIssues = data.all_issues;
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+  document.querySelector('.chip').classList.add('active');
+  renderTable(allIssues);
+
+  // Side-by-side Diff view
+  renderDiff(data.autofix);
+}
+
+function renderDiff(autofix) {
+  const sec = document.getElementById('diff-section');
+  if (!autofix || autofix.fixes_applied === 0) {
+    sec.style.display = 'none';
+    return;
+  }
+  sec.style.display = 'block';
+  document.getElementById('diff-count').textContent = '(' + autofix.fixes_applied + ' safe correction(s) available)';
+  const changedSet = new Set(autofix.changed_lines || []);
+  const origLines = autofix.original_code.split('\n');
+  const fixLines = autofix.corrected_code.split('\n');
+
+  document.getElementById('diff-orig').innerHTML =
+    '<div class="diff-pane-title">Original Code</div>' +
+    origLines.map((l, idx) => {
+      const ln = idx + 1;
+      const cls = changedSet.has(ln) ? ' diff-removed' : '';
+      return '<div class="diff-line' + cls + '"><span class="diff-ln">' + ln + '</span><span>' + esc(l) + '</span></div>';
+    }).join('');
+
+  document.getElementById('diff-fixed').innerHTML =
+    '<div class="diff-pane-title">Corrected Code</div>' +
+    fixLines.map((l, idx) => {
+      const ln = idx + 1;
+      const cls = changedSet.has(ln) ? ' diff-added' : '';
+      return '<div class="diff-line' + cls + '"><span class="diff-ln">' + ln + '</span><span>' + esc(l) + '</span></div>';
+    }).join('');
+}
+
+function autoFixAndCompare() {
+  if (!lastResult || !lastResult.autofix) return;
+  document.getElementById('diff-section').scrollIntoView({behavior:'smooth'});
+}
+
+function applyAndReanalyze() {
+  if (!lastResult || !lastResult.autofix) return;
+  beforeScore = lastResult.final_score;
+  document.getElementById('code').value = lastResult.autofix.corrected_code;
+  lineSeverityMap = {};
+  activeJumpLine = null;
+  renderEditorOverlays();
+  runAnalysis(true);
+}
+
+function copyCorrectedCode() {
+  if (!lastResult || !lastResult.autofix) return;
+  navigator.clipboard.writeText(lastResult.autofix.corrected_code).then(() => showAlert('&#x2705; Corrected code copied!', 'success'));
+}
+
+function exportCorrectedCode() {
+  if (!lastResult || !lastResult.autofix) return;
+  const ext = lastResult.language === 'java' ? '.java' : '.py';
+  const blob = new Blob([lastResult.autofix.corrected_code], {type:'text/plain'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'corrected_code' + ext;
+  a.click();
+}
+
+function filterIssues(sev, el) {
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('active'));
+  el.classList.add('active');
+  renderTable(sev === 'all' ? allIssues : allIssues.filter(i => i.severity === sev));
+}
+
+function renderTable(issues) {
+  const tbody = document.getElementById('issues-body');
+  document.getElementById('issue-count').textContent = issues.length + ' issue(s)';
+  if (!issues.length) {
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--green);padding:20px">&#x1F389; No issues to display</td></tr>';
+    return;
+  }
+  tbody.innerHTML = issues.map(iss =>
+    '<tr class="finding-row" onclick="jumpToLine(' + iss.line + ')">' +
+    '<td><span class="badge badge-' + iss.severity + '">' + iss.severity + '</span></td>' +
+    '<td style="color:var(--cyan);white-space:nowrap">' + (iss.line > 0 ? 'L' + iss.line : '&mdash;') + '</td>' +
+    '<td style="color:var(--muted);font-size:.77rem;white-space:nowrap">' + esc(iss.agent) + '</td>' +
+    '<td><div>' + esc(iss.message) + '</div>' +
+    (iss.suggestion ? '<div class="sug">&#x1F4A1; ' + esc(iss.suggestion) + '</div>' : '') +
+    (iss.replacement ? '<pre class="rep-code">' + esc(iss.replacement) + '</pre>' : '') +
+    '</td></tr>'
+  ).join('');
+}
+
+function exportJSON() {
+  if (!lastResult) return;
+  const blob = new Blob([JSON.stringify(lastResult, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'codequal-' + lastResult.id + '.json';
+  a.click();
+}
+
+function copyMarkdown() {
+  if (!lastResult) return;
+  const d = lastResult;
+  let md = '# CODE QUAL Report — ' + d.language.toUpperCase() + '\n\n**Final Score:** ' + d.final_score + '/100 (' + d.grade + ')\n\n';
+  for (const ag of d.agents) {
+    md += '## ' + ag.agent + ' (' + ag.score + '/100)\n';
+    for (const iss of ag.issues) md += '- **[' + iss.severity.toUpperCase() + ']** L' + iss.line + ': ' + iss.message + '\n';
+    md += '\n';
+  }
+  navigator.clipboard.writeText(md).then(() => showAlert('&#x2705; Markdown copied!', 'success'));
+}
+
+function showAlert(msg, type) {
+  const box = document.getElementById('alert-box');
+  box.innerHTML = '<div class="alert alert-' + type + '">' + msg + '</div>';
+  setTimeout(() => { box.innerHTML = ''; }, 3500);
+}
+
+async function loadDashboard() {
+  const [stats, hist] = await Promise.all([fetch('/stats').then(r=>r.json()), fetch('/history').then(r=>r.json())]);
+  document.getElementById('d-total').textContent = stats.total_analyses || 0;
+  document.getElementById('d-avg').textContent = stats.avg_score || '--';
+  document.getElementById('d-best').textContent = stats.best_score || '--';
+  document.getElementById('d-worst').textContent = stats.worst_score || '--';
+  document.getElementById('d-crit').textContent = stats.total_critical || 0;
+  document.getElementById('d-py').textContent = stats.python_count || 0;
+  document.getElementById('d-java').textContent = stats.java_count || 0;
+  document.getElementById('d-iss').textContent = stats.total_issues || 0;
+
+  document.getElementById('score-bars').innerHTML = hist.slice(0,20).map((h,i) => {
+    const col = h.final_score >= 80 ? 'var(--green)' : h.final_score >= 50 ? 'var(--yellow)' : 'var(--red)';
+    return '<div class="bar-row"><div class="bar-label">#'+(i+1)+' '+h.language+'</div><div class="bar-track"><div class="bar-fill" style="width:'+h.final_score+'%;background:'+col+'"></div></div><div style="font-size:.77rem;min-width:35px;text-align:right">'+h.final_score+'</div></div>';
+  }).join('') || '<div style="color:var(--muted);text-align:center">No data yet.</div>';
+
+  const total = stats.total_issues || 1;
+  const warn = hist.reduce((a,h)=>a+(h.stats&&h.stats.warning||0),0);
+  const info = hist.reduce((a,h)=>a+(h.stats&&h.stats.info||0),0);
+  document.getElementById('issue-bars').innerHTML = stats.total_issues ? [
+    {label:'Critical',count:stats.total_critical,color:'var(--red)'},
+    {label:'Warning',count:warn,color:'var(--yellow)'},
+    {label:'Info',count:info,color:'var(--blue)'}
+  ].map(r=>'<div class="bar-row"><div class="bar-label">'+r.label+'</div><div class="bar-track"><div class="bar-fill" style="width:'+Math.min(100,r.count/total*100)+'%;background:'+r.color+'"></div></div><div style="font-size:.77rem;min-width:35px;text-align:right">'+r.count+'</div></div>').join('') : '<div style="color:var(--muted);text-align:center">No data yet.</div>';
+}
+
+async function loadHistory() {
+  const list = document.getElementById('history-list');
+  const hist = await fetch('/history').then(r=>r.json());
+  updateNavCount(hist.length);
+  if (!hist.length) { list.innerHTML = '<div class="empty-state"><h3>No analyses yet</h3></div>'; return; }
+  list.innerHTML = '<div class="hist-grid">' + hist.map(h =>
+    '<div class="hist-item"><div class="hist-score '+scoreClass(h.final_score)+'">'+h.final_score+'</div><div class="hist-info"><div style="font-weight:600">'+esc(h.filename || h.language.toUpperCase() + ' Analysis')+'</div><div class="hist-meta">'+new Date(h.timestamp).toLocaleString()+' &middot; '+h.code_lines+' lines</div></div><button class="btn btn-danger btn-sm" onclick="deleteItem(\''+h.id+'\')">&#x1F5D1;</button></div>'
+  ).join('') + '</div>';
+}
+
+async function deleteItem(id) { await fetch('/history/'+id, {method:'DELETE'}); loadHistory(); }
+async function clearHistory() { if(confirm('Delete all history?')) { await fetch('/history',{method:'DELETE'}); loadHistory(); } }
+async function exportHistoryJSON() {
+  const hist = await fetch('/history').then(r=>r.json());
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(hist,null,2)],{type:'application/json'}));
+  a.download = 'codequal-history.json'; a.click();
+}
+async function updateNavCount(c) {
+  if (c === undefined) c = (await fetch('/history').then(r=>r.json()).catch(()=>[])).length;
+  document.getElementById('nav-count').textContent = c + ' analyse' + (c === 1 ? '' : 's');
+}
+function toggleSetting(k, btn) {
+  settings[k] = !settings[k];
+  btn.textContent = settings[k] ? 'ON' : 'OFF';
+  btn.className = 'toggle-btn' + (settings[k] ? ' on' : '');
+  localStorage.setItem('cq_settings', JSON.stringify(settings));
+}
+async function loadSettingsTools() {
+  const d = await fetch('/health').then(r=>r.json());
+  const t = d.tools || {};
+  document.getElementById('tools-status').innerHTML = Object.entries(t).map(([k,v]) =>
+    '<div><strong>'+esc(k)+'</strong>: ' + (v ? '<span style="color:var(--green)">Available</span>' : '<span style="color:var(--muted)">Built-in fallback active (CLI not installed)</span>') + '</div>'
+  ).join('');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  renderEditorOverlays();
+  updateNavCount();
+});
+</script>
+</body>
+</html>
