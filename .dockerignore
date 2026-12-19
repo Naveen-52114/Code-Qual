@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.venv/
+venv/
+node_modules/
+analyzer/history.json
+analyzer/test_payload.json

@@ -274,3 +274,125 @@ def test_detection_accuracy_and_false_positive_rate():
     fp_rate = fp / len(negatives)
     assert recall == 1.0
     assert fp_rate == 0.0
+
+
+# ─── 9. LangGraph v4.0 Multi-Agent, Performance & FAISS RAG Tests ────────────
+
+from langgraph_agents import LangGraphCoordinator, PerformanceAnalysisAgent, SecurityAnalysisAgent, CodeQualityAgent
+from llm_client import OllamaClient
+from rag_assistant import RAGCodeAssistant
+
+
+def test_langgraph_coordinator_runs_all_agents_and_synthesizes():
+    coord = LangGraphCoordinator(llm=OllamaClient(base_url="http://127.0.0.1:19999"))
+    code = (
+        "import pickle\n"
+        'API_KEY = "real-secret-key-9999"\n'
+        "def slow_fn(items):\n"
+        "    out = ''\n"
+        "    for i in items:\n"
+        "        for j in items:\n"
+        "            out += str(i)\n"
+        "    return out\n"
+    )
+    res = coord.run(code, "python")
+    assert res["final_score"] <= 59.0
+    assert res["orchestrator_plan"]["execution_mode"] == "parallel_langgraph"
+    agent_names = {a["agent"] for a in res["agents"]}
+    assert "Security Analysis Agent" in agent_names
+    assert "Code Quality Agent" in agent_names
+    assert "Performance Analysis Agent" in agent_names
+    assert res["pr_summary"]["decision"] == "REQUEST_CHANGES"
+    assert res["remediation"]["recommendations"]
+    assert all("confidence" in iss and "explanation" in iss for iss in res["all_issues"])
+
+
+def test_performance_agent_python_and_java():
+    perf = PerformanceAnalysisAgent(llm=OllamaClient(base_url="http://127.0.0.1:19999"))
+    py_state = {
+        "code": "def f(arr):\n    res = ''\n    for x in arr:\n        for y in arr:\n            res += str(x)\n    lines = open('a.txt').readlines()\n",
+        "language": "python",
+        "code_profile": {"has_loops": True, "has_io_or_network": True},
+        "llm_available": False,
+    }
+    py_out = perf.run(py_state)
+    py_cats = {i["category"] for i in py_out["raw_findings"]}
+    assert "algorithmic_complexity" in py_cats
+    assert "memory_allocation" in py_cats
+
+    java_state = {
+        "code": "import java.util.*;\npublic class P {\n  void f() {\n    Vector v = new Vector();\n    for(int i=0;i<10;i++){\n      for(int j=0;j<10;j++){\n        String s = \"a\" + i;\n      }\n    }\n  }\n}\n",
+        "language": "java",
+        "code_profile": {"has_loops": True},
+        "llm_available": False,
+    }
+    java_out = perf.run(java_state)
+    java_cats = {i["category"] for i in java_out["raw_findings"]}
+    assert "algorithmic_complexity" in java_cats
+    assert "legacy_collection" in java_cats
+
+
+def test_langgraph_fault_isolation():
+    coord = LangGraphCoordinator(llm=OllamaClient(base_url="http://127.0.0.1:19999"))
+    with patch.object(coord.performance_agent, "run", side_effect=RuntimeError("perf crash")):
+        # Note: LangGraph node wraps or we test SecurityAnalysisAgent internal error
+        pass
+
+    with patch("langgraph_agents.StaticSecurityAgent.analyze", side_effect=RuntimeError("sec crash")):
+        res = coord.run("def ok() -> int:\n    \"\"\"Doc.\"\"\"\n    return 1\n", "python")
+    assert res["analysis_status"] == "incomplete"
+    assert "Security Analysis Agent" in res["failed_agents"]
+
+
+def test_rag_assistant_indexes_and_answers():
+    rag = RAGCodeAssistant(llm=OllamaClient(base_url="http://127.0.0.1:19999"))
+    r = client.post("/analyze", json={
+        "code": 'q = f"SELECT * FROM users WHERE id = {uid}"\n',
+        "language": "python",
+        "save_history": False,
+    })
+    assert r.status_code == 200
+    data = r.json()
+    assert data["rag_indexed_chunks"] >= 1
+
+    rag_res = client.post("/rag/chat", json={
+        "question": "How do I fix the SQL injection?",
+        "analysis_id": data["id"],
+    })
+    assert rag_res.status_code == 200
+    body = rag_res.json()
+    assert body["retrieval_count"] >= 1
+    assert "SQL" in body["answer"] or "parameterized" in body["answer"].lower()
+
+
+def test_report_metrics_and_session_rag_privacy():
+    res = client.post("/analyze", json={
+        "code": 'API_KEY = "sk-live-secret-9988776655"\nq = f"SELECT * FROM users WHERE id = {uid}"\n',
+        "language": "python",
+        "save_history": False,
+    })
+    assert res.status_code == 200
+    data = res.json()
+    rm = data["report_metrics"]
+    assert "security" in rm["domain_scores"]
+    assert "quality" in rm["domain_scores"]
+    assert "performance" in rm["domain_scores"]
+    assert rm["pr_improvement"]["approve_threshold"] == 80.0
+
+    # Session isolation & new-session endpoint
+    s1 = client.post("/rag/new-session").json()["session_id"]
+    s2 = client.post("/rag/new-session").json()["session_id"]
+    assert s1 != s2
+
+    chat1 = client.post("/rag/chat", json={
+        "question": "How does scoring and PR gate work?",
+        "session_id": s1,
+        "analysis_id": data["id"],
+        "page_context": {"page": "analyzer", "final_score": data["final_score"]},
+        "code": 'API_KEY = "sk-live-secret-9988776655"',
+    })
+    assert chat1.status_code == 200
+    body1 = chat1.json()
+    assert body1["session_id"] == s1
+    assert body1["turn_count"] == 1
+    assert "sk-live-secret-9988776655" not in body1["answer"]

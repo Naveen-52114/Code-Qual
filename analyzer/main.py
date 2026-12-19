@@ -1,41 +1,58 @@
 """
-CODE QUAL v3.0 — FastAPI Backend
-Uses CoordinatorAgent (parallel Syntax, Quality, Security agents) + AutoFixer.
+CODE QUAL v4.0 — Hybrid AI Multi-Agent FastAPI Backend
+Powered by LangGraph (Orchestrator, Security, Quality, Performance, Remediation, PR Summary),
+local Ollama LLM integration (with hybrid fallback), and FAISS RAG conversational assistant.
 Run: python main.py  ->  http://localhost:4000
 """
 
 import json
+import logging
 from pathlib import Path
 from typing import Optional
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-import uvicorn
 
-from agents import CoordinatorAgent, AutoFixer, detect_language, check_external_tools
+import uvicorn
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel
+
+from agents import AutoFixer, check_external_tools, detect_language
+from langgraph_agents import LangGraphCoordinator
+from llm_client import OllamaClient
+from rag_assistant import RAGCodeAssistant
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("codequal.api")
 
 BASE_DIR = Path(__file__).parent
 HIST_FILE = BASE_DIR / "history.json"
 HTML_FILE = BASE_DIR / "index.html"
 
-coordinator = CoordinatorAgent()
+llm_client = OllamaClient()
+coordinator = LangGraphCoordinator(llm=llm_client)
+rag_assistant = RAGCodeAssistant(llm=llm_client)
 
 
 def load_history() -> list:
     if HIST_FILE.exists():
         try:
             return json.loads(HIST_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to load history.json: %s", exc)
     return []
 
 
 def save_history(records: list) -> None:
-    HIST_FILE.write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
+    try:
+        HIST_FILE.write_text(json.dumps(records, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception as exc:
+        logger.error("Failed to save history.json: %s", exc)
 
 
-app = FastAPI(title="CODE QUAL", version="3.0")
+app = FastAPI(title="CODE QUAL v4.0", version="4.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -52,9 +69,65 @@ class FixRequest(BaseModel):
     filename: Optional[str] = None
 
 
+class RagChatRequest(BaseModel):
+    question: str
+    session_id: Optional[str] = None
+    analysis_id: Optional[str] = None
+    page_context: Optional[dict] = None
+    code: Optional[str] = None
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "port": 4000, "version": "3.0", "tools": check_external_tools()}
+    return {
+        "status": "ok",
+        "port": 4000,
+        "version": "4.0",
+        "architecture": "langgraph-hybrid-ai",
+        "tools": check_external_tools(),
+        "llm": llm_client.check_health(),
+        "rag_documents": rag_assistant.index.ntotal,
+    }
+
+
+@app.get("/llm/status")
+def llm_status():
+    return llm_client.check_health()
+
+
+@app.get("/rag/status")
+def rag_status():
+    return {
+        "vector_store": "FAISS",
+        "indexed_documents": rag_assistant.index.ntotal,
+        "analyses_indexed": len(rag_assistant.analysis_docs),
+        "active_sessions": len(rag_assistant.sessions),
+    }
+
+
+@app.post("/rag/new-session")
+def rag_new_session():
+    return {"session_id": rag_assistant.new_session()}
+
+
+@app.post("/rag/chat")
+def rag_chat(req: RagChatRequest):
+    q = req.question.strip()
+    if not q:
+        return JSONResponse({"error": "question is empty"}, status_code=400)
+    if len(q) > 2000:
+        return JSONResponse({"error": "question exceeds 2000 character limit"}, status_code=400)
+    try:
+        return rag_assistant.ask(
+            q,
+            session_id=req.session_id,
+            analysis_id=req.analysis_id,
+            page_context=req.page_context,
+            code=req.code,
+        )
+    except Exception as exc:
+        logger.exception("RAG chat error")
+        return JSONResponse({"error": f"RAG chat failed: {exc}"}, status_code=500)
 
 
 @app.post("/detect-language")
@@ -85,25 +158,38 @@ def analyze(req: AnalyzeRequest):
     if not req.code.strip():
         return JSONResponse({"error": "code is empty"}, status_code=400)
 
-    result = coordinator.run(req.code, lang, req.filename)
-    if req.filename:
-        result["filename"] = req.filename
-
-    if req.save_history:
-        history = load_history()
-        record = {
-            k: result[k]
-            for k in (
-                "id", "timestamp", "language", "code_lines", "elapsed_ms",
-                "final_score", "grade", "analysis_status", "stats",
-            )
-        }
+    try:
+        result = coordinator.run(req.code, lang, req.filename)
         if req.filename:
-            record["filename"] = req.filename
-        history.insert(0, record)
-        save_history(history[:50])
+            result["filename"] = req.filename
 
-    return result
+        # Index code + findings into FAISS RAG assistant
+        indexed_chunks = rag_assistant.index_analysis(result, req.code)
+        result["rag_indexed_chunks"] = indexed_chunks
+
+        if req.save_history:
+            history = load_history()
+            record = {
+                k: result[k]
+                for k in (
+                    "id", "timestamp", "language", "code_lines", "elapsed_ms",
+                    "final_score", "grade", "analysis_status", "stats",
+                )
+            }
+            if req.filename:
+                record["filename"] = req.filename
+            history.insert(0, record)
+            save_history(history[:50])
+
+        logger.info(
+            "Analysis %s (%s, %d lines) -> score %.1f, %d issues in %dms",
+            result["id"], result["language"], result["code_lines"],
+            result["final_score"], result["stats"]["total"], result["elapsed_ms"],
+        )
+        return result
+    except Exception as exc:
+        logger.exception("Analysis failed")
+        return JSONResponse({"error": f"Analysis failed: {exc}"}, status_code=500)
 
 
 @app.get("/history")
@@ -151,7 +237,7 @@ def index():
 
 if __name__ == "__main__":
     print("\n" + "=" * 55)
-    print("  CODE QUAL v3.0 — Multi-Agent Analyzer")
+    print("  CODE QUAL v4.0 — LangGraph Hybrid AI Analyzer")
     print("  http://localhost:4000")
     print("=" * 55 + "\n")
     uvicorn.run("main:app", host="0.0.0.0", port=4000, reload=False)
